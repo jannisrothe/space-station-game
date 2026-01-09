@@ -1,0 +1,453 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Abandoned Space Station</title>
+  <style>
+    body {
+      margin: 0;
+      padding: 20px;
+      background-color: #000;
+      color: #ffffff;
+      font-family: 'Courier New', monospace;
+      font-size: 16px;
+      line-height: 1.4;
+    }
+    #game-container {
+      max-width: 800px;
+      margin: 0 auto;
+      border: 2px solid #cccccc;
+      padding: 20px;
+      background-color: #0a0a0a;
+    }
+    #output {
+      height: 400px;
+      overflow-y: auto;
+      margin-bottom: 20px;
+      padding: 10px;
+      border: 1px solid #cccccc;
+      background-color: #000;
+      white-space: pre-wrap;
+    }
+    #input-area {
+      display: flex;
+      align-items: center;
+    }
+    .prompt {
+      color: #ffffff;
+      margin-right: 10px;
+    }
+    #command-input {
+      flex: 1;
+      background-color: #000;
+      border: 1px solid #cccccc;
+      color: #ffffff;
+      padding: 5px;
+      font-family: 'Courier New', monospace;
+      font-size: 16px;
+    }
+    #command-input:focus {
+      outline: none;
+      border-color: #ffffff;
+    }
+    .ascii {
+      color: #666666;
+    }
+    .secondary {
+      color: #cccccc;
+    }
+    .system {
+      color: #999999;
+    }
+    .error {
+      color: #ffffff;
+      font-style: italic;
+    }
+    @media (max-width: 600px) {
+      body {
+        padding: 10px;
+        font-size: 14px;
+      }
+      #output {
+        height: 300px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div id="game-container">
+    <div id="output"></div>
+    <div id="input-area">
+      <span class="prompt">&gt;</span>
+      <input type="text" id="command-input" />
+    </div>
+  </div>
+  <script>
+    const output = document.getElementById('output');
+    const commandInput = document.getElementById('command-input');
+
+    let gameState = {
+      currentLocation: 'cryo_chamber',
+      inventory: [],
+      flags: {
+        powerRestored: false,
+        commsUnlocked: false,
+        captainsQuartersOpen: false,
+        readMaintenanceLog: false,
+        knowsDoorCode: false
+      },
+      visitedLocations: []
+    };
+
+    const locations = {
+      cryo_chamber: {
+        name: 'Cryo Chamber',
+        ascii: `    ╔═══════════════╗
+    ║   ___________  ║
+    ║  |  CRYO-7   | ║
+    ║  |  [■■■■■]  | ║
+    ║  |___________| ║
+    ╚═══════════════╝`,
+        description: 'You are in a dimly lit cryo chamber. The air is cold and stale. Cryo pods line the walls, their lights flickering weakly.',
+        firstVisit: 'You slowly regain consciousness in a cryo pod. Your head throbs, and memories are fuzzy. The pod hisses as it opens, releasing you into the cold air of the abandoned space station. Alarms blink silently, and the hum of machinery is distant.',
+        items: [],
+        exits: { north: 'central_corridor' },
+        locked: false
+      },
+      central_corridor: {
+        name: 'Central Corridor',
+        ascii: `    ║     ║     ║
+    ║ [■] ║ [■] ║
+    ════╬═════╬════
+        ║     ║`,
+        description: 'The central corridor stretches out before you. Emergency lights cast long shadows. Doors lead to various sections of the station.',
+        firstVisit: 'The central corridor is the hub of the station. Dim emergency lighting illuminates the area. You can see doors labeled "Life Support", "Engineering", and "Communications". The comms door appears locked.',
+        items: ['flashlight'],
+        exits: { south: 'cryo_chamber', north: 'life_support', east: 'engineering', west: 'communications' },
+        locked: false
+      },
+      life_support: {
+        name: 'Life Support Room',
+        ascii: `    ╔═══ LIFE SUPPORT ═══╗
+    ║  O₂: [████░] 80%   ║
+    ║  H₂O: [███░░] 60%  ║
+    ║  TEMP: 18°C        ║
+    ╚════════════════════╝`,
+        description: 'Life support systems hum softly. Monitors display oxygen levels and environmental controls.',
+        firstVisit: 'The life support room contains the station\'s vital systems. You see a maintenance log on a console and a keycard on a nearby shelf.',
+        items: ['maintenance_log', 'keycard'],
+        exits: { south: 'central_corridor', east: 'observation_deck' },
+        locked: false
+      },
+      communications: {
+        name: 'Communications Center',
+        ascii: `    ╭─────────────╮
+    │ ))) COMMS ((( │
+    │  ▲ SIGNAL ▲  │
+    ╰─────────────╯`,
+        description: 'The communications center is filled with consoles and screens. The distress beacon controls are here.',
+        firstVisit: 'The communications center has been unlocked. You see the captain\'s datapad on a console.',
+        items: ['captains_datapad'],
+        exits: { east: 'central_corridor' },
+        locked: true,
+        unlockItem: 'keycard'
+      },
+      engineering: {
+        name: 'Engineering Bay',
+        ascii: `    ⚙  POWER: [████░░] 60%
+    ⚡ CORE TEMP: 42°C
+    ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓`,
+        description: 'Tools and machinery fill this room. The main power systems are located here.',
+        firstVisit: 'The engineering bay contains various tools and the main power systems. You spot a power cell and a wrench on a workbench.',
+        items: ['power_cell', 'wrench'],
+        exits: { west: 'central_corridor', north: 'captains_quarters' },
+        locked: false
+      },
+      captains_quarters: {
+        name: 'Captain\'s Quarters',
+        ascii: `    ┌────────────────┐
+    │  ╔═══╗  _____  │
+    │  ║   ║ |     | │
+    │  ╚═══╝ |_____| │
+    └────────────────┘
+      [AUTHORIZED ONLY]`,
+        description: 'The captain\'s personal quarters. A desk with authorization codes sits in the corner.',
+        firstVisit: 'The captain\'s quarters are spartan but well-maintained. You see authorization codes on the desk.',
+        items: ['authorization_codes'],
+        exits: { south: 'engineering' },
+        locked: true,
+        code: '2847'
+      },
+      observation_deck: {
+        name: 'Observation Deck',
+        ascii: `        .  *  .    *
+    ═══════════════════
+    ║       O       *  ║
+    ║   *     .       ║
+    ═══════════════════`,
+        description: 'A large viewport shows the vastness of space. Distant stars and a nebula twinkle in the void.',
+        firstVisit: 'The observation deck offers a breathtaking view of space. Through the viewport, you see the infinite expanse of the cosmos, reminding you of your isolation on this abandoned station.',
+        items: [],
+        exits: { west: 'life_support' },
+        locked: false
+      }
+    };
+
+    const items = {
+      flashlight: {
+        name: 'flashlight',
+        description: 'A heavy-duty emergency flashlight. Still has charge.',
+        takeable: true,
+        usable: false
+      },
+      maintenance_log: {
+        name: 'maintenance log',
+        description: 'A digital log book. It contains station history and mentions a door code: 2847.',
+        takeable: true,
+        usable: true,
+        useTarget: 'read'
+      },
+      keycard: {
+        name: 'keycard',
+        description: 'A security keycard marked "COMMUNICATIONS ACCESS".',
+        takeable: true,
+        usable: true,
+        useTarget: 'comms_door'
+      },
+      captains_datapad: {
+        name: 'captain\'s datapad',
+        description: 'A personal datapad belonging to the captain. It reveals the station was evacuated due to a catastrophic failure, leaving you behind.',
+        takeable: true,
+        usable: true,
+        useTarget: 'read'
+      },
+      power_cell: {
+        name: 'power cell',
+        description: 'A high-capacity power cell for the station\'s systems.',
+        takeable: true,
+        usable: true,
+        useTarget: 'power_system'
+      },
+      wrench: {
+        name: 'wrench',
+        description: 'A sturdy wrench for mechanical work.',
+        takeable: true,
+        usable: false
+      },
+      authorization_codes: {
+        name: 'authorization codes',
+        description: 'Codes required to activate the distress beacon.',
+        takeable: true,
+        usable: true,
+        useTarget: 'distress_beacon'
+      }
+    };
+
+    function print(text, className = '') {
+      const p = document.createElement('p');
+      p.textContent = text;
+      if (className) p.className = className;
+      output.appendChild(p);
+      output.scrollTop = output.scrollHeight;
+    }
+
+    function clearInput() {
+      commandInput.value = '';
+    }
+
+    function handleCommand(command) {
+      const parts = command.toLowerCase().trim().split(' ');
+      const action = parts[0];
+      const target = parts.slice(1).join(' ');
+
+      switch (action) {
+        case 'look':
+        case 'l':
+          look();
+          break;
+        case 'examine':
+        case 'x':
+          examine(target);
+          break;
+        case 'go':
+        case 'move':
+          move(target);
+          break;
+        case 'north':
+        case 'n':
+        case 'south':
+        case 's':
+        case 'east':
+        case 'e':
+        case 'west':
+        case 'w':
+          move(action);
+          break;
+        case 'take':
+        case 'get':
+          take(target);
+          break;
+        case 'use':
+          use(target);
+          break;
+        case 'enter':
+          enter(target);
+          break;
+        case 'inventory':
+        case 'i':
+          showInventory();
+          break;
+        case 'help':
+          showHelp();
+          break;
+        default:
+          print('Unknown command. Type "help" for available commands.', 'error');
+      }
+      clearInput();
+    }
+
+    function look() {
+      const loc = locations[gameState.currentLocation];
+      print(loc.ascii, 'ascii');
+      if (!gameState.visitedLocations.includes(gameState.currentLocation)) {
+        print(loc.firstVisit);
+        gameState.visitedLocations.push(gameState.currentLocation);
+      } else {
+        print(loc.description);
+      }
+      print(`Exits: ${Object.keys(loc.exits).join(', ')}`, 'secondary');
+      if (loc.items.length > 0) {
+        print(`Items here: ${loc.items.map(item => items[item].name).join(', ')}`, 'secondary');
+      }
+    }
+
+    function examine(target) {
+      if (items[target]) {
+        if (gameState.inventory.includes(target) || locations[gameState.currentLocation].items.includes(target)) {
+          print(items[target].description);
+        } else {
+          print('You don\'t see that here.', 'error');
+        }
+      } else {
+        print('You don\'t see that here.', 'error');
+      }
+    }
+
+    function move(direction) {
+      const loc = locations[gameState.currentLocation];
+      if (loc.exits[direction]) {
+        const nextLoc = loc.exits[direction];
+        if (locations[nextLoc].locked) {
+          if (nextLoc === 'communications' && gameState.inventory.includes('keycard')) {
+            gameState.flags.commsUnlocked = true;
+            locations[nextLoc].locked = false;
+            print('You use the keycard to unlock the communications center.');
+          } else if (nextLoc === 'captains_quarters') {
+            print('The door is locked. Enter the code to unlock it.', 'error');
+            return;
+          } else {
+            print('The door is locked.', 'error');
+            return;
+          }
+        }
+        if (nextLoc === 'observation_deck' && !gameState.flags.powerRestored) {
+          print('The door won\'t open without power.', 'error');
+          return;
+        }
+        gameState.currentLocation = nextLoc;
+        look();
+      } else {
+        print('You can\'t go that way.', 'error');
+      }
+    }
+
+    function take(itemName) {
+      const loc = locations[gameState.currentLocation];
+      const itemKey = Object.keys(items).find(key => items[key].name.toLowerCase() === itemName.toLowerCase());
+      if (itemKey && loc.items.includes(itemKey)) {
+        gameState.inventory.push(itemKey);
+        loc.items = loc.items.filter(item => item !== itemKey);
+        print(`You take the ${items[itemKey].name}.`);
+      } else {
+        print('You don\'t see that here.', 'error');
+      }
+    }
+
+    function use(target) {
+      const parts = target.split(' on ');
+      const item = parts[0];
+      const targetObj = parts[1];
+      const itemKey = Object.keys(items).find(key => items[key].name.toLowerCase() === item.toLowerCase());
+      if (itemKey && gameState.inventory.includes(itemKey)) {
+        if (itemKey === 'maintenance_log' && targetObj === 'read') {
+          print('Reading the maintenance log...');
+          print('Station history: Evacuation due to catastrophic failure. Door code: 2847');
+          gameState.flags.readMaintenanceLog = true;
+          gameState.flags.knowsDoorCode = true;
+        } else if (itemKey === 'power_cell' && targetObj === 'power_system') {
+          print('You insert the power cell. Power is partially restored!');
+          gameState.flags.powerRestored = true;
+        } else if (itemKey === 'authorization_codes' && targetObj === 'distress_beacon') {
+          if (gameState.currentLocation === 'communications') {
+            print('You activate the distress beacon. Rescue is on the way!');
+            print('Congratulations! You win!');
+            setTimeout(() => {
+              if (confirm('Play again?')) {
+                location.reload();
+              }
+            }, 1000);
+          } else {
+            print('You need to be in the communications center to activate the beacon.', 'error');
+          }
+        } else {
+          print('You can\'t use that here.', 'error');
+        }
+      } else {
+        print('You don\'t have that item.', 'error');
+      }
+    }
+
+    function enter(code) {
+      if (gameState.currentLocation === 'captains_quarters' && locations.captains_quarters.locked && code === '2847') {
+        locations.captains_quarters.locked = false;
+        print('The door unlocks with a click.');
+        gameState.flags.captainsQuartersOpen = true;
+      } else {
+        print('Incorrect code or not applicable here.', 'error');
+      }
+    }
+
+    function showInventory() {
+      if (gameState.inventory.length === 0) {
+        print('Your inventory is empty.');
+      } else {
+        print('Inventory: ' + gameState.inventory.map(item => items[item].name).join(', '));
+      }
+    }
+
+    function showHelp() {
+      print('Available commands:');
+      print('look / l - Look around');
+      print('examine [object] / x [object] - Examine an object');
+      print('go [direction] / [direction] - Move in a direction (n, s, e, w)');
+      print('take [item] / get [item] - Take an item');
+      print('use [item] on [target] - Use an item on something');
+      print('enter [code] - Enter a code (e.g., for locked doors)');
+      print('inventory / i - Show inventory');
+      print('help - Show this help');
+    }
+
+    commandInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        handleCommand(commandInput.value);
+      }
+    });
+
+    // Initialize game
+    print('Welcome to the Abandoned Space Station!', 'system');
+    print('Type "help" for commands.', 'secondary');
+    look();
+  </script>
+</body>
+</html>
