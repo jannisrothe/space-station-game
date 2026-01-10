@@ -252,6 +252,12 @@
       output.scrollTop = output.scrollHeight;
     }
 
+    function findItemKey(displayName) {
+      return Object.keys(items).find(key =>
+        items[key].name.toLowerCase() === displayName.toLowerCase()
+      );
+    }
+
     function clearInput() {
       commandInput.value = '';
     }
@@ -291,6 +297,9 @@
         case 'use':
           use(target);
           break;
+        case 'read':
+          read(target);
+          break;
         case 'enter':
           enter(target);
           break;
@@ -323,9 +332,11 @@
     }
 
     function examine(target) {
-      if (items[target]) {
-        if (gameState.inventory.includes(target) || locations[gameState.currentLocation].items.includes(target)) {
-          print(items[target].description);
+      const itemKey = findItemKey(target);
+      if (itemKey) {
+        if (gameState.inventory.includes(itemKey) ||
+            locations[gameState.currentLocation].items.includes(itemKey)) {
+          print(items[itemKey].description);
         } else {
           print('You don\'t see that here.', 'error');
         }
@@ -334,32 +345,88 @@
       }
     }
 
+    function read(itemName) {
+      const itemKey = findItemKey(itemName);
+      if (!itemKey) {
+        print('You don\'t see that here.', 'error');
+        return;
+      }
+      if (!gameState.inventory.includes(itemKey)) {
+        print('You don\'t have that item.', 'error');
+        return;
+      }
+
+      if (itemKey === 'maintenance_log') {
+        print('Reading the maintenance log...');
+        print('STATION LOG - FINAL ENTRY');
+        print('Emergency evacuation in progress. All personnel to escape pods.');
+        print('Door access code for secured areas: 2847');
+        print('Cryo pod malfunction - Subject 7 still in stasis. Unable to revive.');
+        gameState.flags.readMaintenanceLog = true;
+        gameState.flags.knowsDoorCode = true;
+      } else if (itemKey === 'captains_datapad') {
+        print('Reading the captain\'s datapad...');
+        print('PERSONAL LOG - CAPTAIN RIVERA');
+        print('Core meltdown imminent. Station evacuation complete except...');
+        print('One cryo pod refused to release. Had to leave them behind.');
+        print('God forgive me. - Captain Rivera');
+      } else {
+        print('Nothing to read there.', 'error');
+      }
+    }
+
+    function expandDirection(dir) {
+      const expansions = {
+        'n': 'north',
+        's': 'south',
+        'e': 'east',
+        'w': 'west',
+        'north': 'north',
+        'south': 'south',
+        'east': 'east',
+        'west': 'west'
+      };
+      return expansions[dir] || dir;
+    }
+
     function move(direction) {
+      const fullDirection = expandDirection(direction);
       const loc = locations[gameState.currentLocation];
-      if (loc.exits[direction]) {
-        const nextLoc = loc.exits[direction];
-        if (locations[nextLoc].locked) {
-          if (nextLoc === 'communications' && gameState.inventory.includes('keycard')) {
-            gameState.flags.commsUnlocked = true;
-            locations[nextLoc].locked = false;
-            print('You use the keycard to unlock the communications center.');
-          } else if (nextLoc === 'captains_quarters') {
-            print('The door is locked. Enter the code to unlock it.', 'error');
-            return;
-          } else {
-            print('The door is locked.', 'error');
-            return;
-          }
-        }
-        if (nextLoc === 'observation_deck' && !gameState.flags.powerRestored) {
-          print('The door won\'t open without power.', 'error');
+
+      if (!loc.exits[fullDirection]) {
+        print('You can\'t go that way.', 'error');
+        return;
+      }
+
+      const nextLoc = loc.exits[fullDirection];
+
+      // Handle captain's quarters code lock
+      if (nextLoc === 'captains_quarters' && locations[nextLoc].locked) {
+        print('The door to the Captain\'s Quarters is locked with a keypad.', 'error');
+        print('Type "enter [code]" to unlock it.', 'system');
+        return;
+      }
+
+      // Handle communications center keycard lock
+      if (nextLoc === 'communications' && locations[nextLoc].locked) {
+        if (gameState.inventory.includes('keycard')) {
+          print('You swipe the keycard. The door unlocks with a beep.');
+          locations[nextLoc].locked = false;
+          gameState.flags.commsUnlocked = true;
+        } else {
+          print('The communications center is locked. You need a keycard.', 'error');
           return;
         }
-        gameState.currentLocation = nextLoc;
-        look();
-      } else {
-        print('You can\'t go that way.', 'error');
       }
+
+      // Handle observation deck power requirement
+      if (nextLoc === 'observation_deck' && !gameState.flags.powerRestored) {
+        print('The door won\'t open. Power must be restored first.', 'error');
+        return;
+      }
+
+      gameState.currentLocation = nextLoc;
+      look();
     }
 
     function take(itemName) {
@@ -375,46 +442,69 @@
     }
 
     function use(target) {
+      // Support both "use item" and "use item on target"
       const parts = target.split(' on ');
-      const item = parts[0];
-      const targetObj = parts[1];
-      const itemKey = Object.keys(items).find(key => items[key].name.toLowerCase() === item.toLowerCase());
-      if (itemKey && gameState.inventory.includes(itemKey)) {
-        if (itemKey === 'maintenance_log' && targetObj === 'read') {
-          print('Reading the maintenance log...');
-          print('Station history: Evacuation due to catastrophic failure. Door code: 2847');
-          gameState.flags.readMaintenanceLog = true;
-          gameState.flags.knowsDoorCode = true;
-        } else if (itemKey === 'power_cell' && targetObj === 'power_system') {
-          print('You insert the power cell. Power is partially restored!');
-          gameState.flags.powerRestored = true;
-        } else if (itemKey === 'authorization_codes' && targetObj === 'distress_beacon') {
-          if (gameState.currentLocation === 'communications') {
-            print('You activate the distress beacon. Rescue is on the way!');
-            print('Congratulations! You win!');
-            setTimeout(() => {
-              if (confirm('Play again?')) {
-                location.reload();
-              }
-            }, 1000);
-          } else {
-            print('You need to be in the communications center to activate the beacon.', 'error');
-          }
-        } else {
-          print('You can\'t use that here.', 'error');
-        }
-      } else {
+      const itemName = parts[0].trim();
+      const targetObj = parts.length > 1 ? parts[1].trim() : null;
+
+      const itemKey = findItemKey(itemName);
+
+      if (!itemKey) {
         print('You don\'t have that item.', 'error');
+        return;
+      }
+
+      if (!gameState.inventory.includes(itemKey)) {
+        print('You don\'t have that item.', 'error');
+        return;
+      }
+
+      // Context-aware usage
+      if (itemKey === 'maintenance_log' || itemKey === 'captains_datapad') {
+        read(itemName);
+      } else if (itemKey === 'power_cell') {
+        if (gameState.currentLocation === 'engineering') {
+          print('You insert the power cell into the main reactor.');
+          print('Systems hum to life. Power restored!');
+          gameState.flags.powerRestored = true;
+        } else {
+          print('You need to be in the engineering bay to use that.', 'error');
+        }
+      } else if (itemKey === 'authorization_codes') {
+        if (gameState.currentLocation === 'communications') {
+          print('You enter the authorization codes into the beacon controls...');
+          print('DISTRESS BEACON ACTIVATED');
+          print('Broadcasting on all frequencies...');
+          print('Signal received! Rescue ship en route!');
+          print('');
+          print('=== YOU WIN! ===');
+          print('You have successfully called for rescue!');
+          setTimeout(() => {
+            if (confirm('Play again?')) {
+              location.reload();
+            }
+          }, 1000);
+        } else {
+          print('You need to be in the communications center to use that.', 'error');
+        }
+      } else if (itemKey === 'keycard') {
+        print('The keycard is used automatically when approaching locked doors.', 'system');
+      } else {
+        print('You can\'t use that here.', 'error');
       }
     }
 
     function enter(code) {
-      if (gameState.currentLocation === 'captains_quarters' && locations.captains_quarters.locked && code === '2847') {
-        locations.captains_quarters.locked = false;
-        print('The door unlocks with a click.');
-        gameState.flags.captainsQuartersOpen = true;
+      if (gameState.currentLocation === 'engineering') {
+        if (code === '2847') {
+          locations.captains_quarters.locked = false;
+          gameState.flags.captainsQuartersOpen = true;
+          print('You hear a mechanical click from the north. The door is unlocked!');
+        } else {
+          print('Incorrect code. The keypad beeps angrily.', 'error');
+        }
       } else {
-        print('Incorrect code or not applicable here.', 'error');
+        print('There\'s nothing here to enter a code into.', 'error');
       }
     }
 
@@ -429,12 +519,13 @@
     function showHelp() {
       print('Available commands:');
       print('look / l - Look around');
-      print('examine [object] / x [object] - Examine an object');
-      print('go [direction] / [direction] - Move in a direction (n, s, e, w)');
-      print('take [item] / get [item] - Take an item');
-      print('use [item] on [target] - Use an item on something');
-      print('enter [code] - Enter a code (e.g., for locked doors)');
-      print('inventory / i - Show inventory');
+      print('examine [item] / x [item] - Examine an item');
+      print('go [direction] / [direction] - Move (n/north, s/south, e/east, w/west)');
+      print('take [item] / get [item] - Pick up an item');
+      print('read [item] - Read a document or datapad');
+      print('use [item] - Use an item (context-aware)');
+      print('enter [code] - Enter a numerical code');
+      print('inventory / i - Check your inventory');
       print('help - Show this help');
     }
 
